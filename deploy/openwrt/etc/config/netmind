@@ -1,0 +1,64 @@
+# NetMind OpenWrt UCI Configuration
+# Security note: NEVER store API keys in this file.
+# Place your API key in /etc/netmind/secrets/ai.key (chmod 0600, owned by netmind).
+
+config netmind 'main'
+	option socket_path '/var/run/netmind/agent.sock'
+	option listen_addr ''
+	option db_path '/opt/netmind/data/metrics.db'
+	option backup_dir '/opt/netmind/data/backups'
+	option timezone 'UTC'
+
+config collector 'collector'
+	option enabled '1'
+	# Standard OpenWrt default: WAN + LAN bridge.
+	# For multi-VLAN routers, add your VLAN interfaces (e.g. eth1.20, eth1.50).
+	list ifaces 'eth0'
+	list ifaces 'br-lan'
+	list queue_ifaces 'eth0'
+	# Optional explicit LAN observer zones: <iface>:<cidr>:<zone_name>
+	# Leave empty to auto-detect br-lan and its IPv4 subnet from UCI network.lan.
+	# list lan_zones 'br-lan:192.168.1.0/24:LAN'
+	option sample_interval '10'
+	option health_interval '30'
+	option queue_interval '30'
+	option ring_minutes '60'
+	option flush_interval '300'
+	# HTTP 204 latency probes (for China dual-route setups, you can set probe_domestic_url to https://connect.rom.miui.com/generate_204)
+	option probe_domestic_url 'https://cp.cloudflare.com/generate_204'
+	option probe_overseas_url 'https://www.gstatic.com/generate_204'
+
+config storage 'storage'
+	# Set mount_point to your SD/USB data partition (e.g. /opt or /mnt/sda1).
+	# Set require_distinct_dev '1' to prevent writing to root overlay flash if unmounted.
+	option mount_point '/opt'
+	option mount_device ''
+	option require_distinct_dev '0'
+	option max_budget_mib '512'
+	option min_free_mib '512'
+	option minute_retention_days '7'
+	option hour_retention_days '30'
+	option incident_retention_days '90'
+
+config ai 'ai'
+	# Supports any OpenAI-compatible Chat Completions endpoint:
+	# - DeepSeek:   https://api.deepseek.com/chat/completions  (model: deepseek-chat)
+	# - OpenAI:     https://api.openai.com/v1/chat/completions (model: gpt-4o-mini)
+	# - OpenRouter: https://openrouter.ai/api/v1/chat/completions
+	# - Ollama:     http://127.0.0.1:11434/v1/chat/completions
+	# Set mode 'off' or provider 'offline' to run 100% locally with zero cloud calls.
+	option provider 'openai_compatible'
+	option base_url 'https://api.deepseek.com/chat/completions'
+	option model 'deepseek-chat'
+	option key_file '/etc/netmind/secrets/ai.key'
+	option mode 'manual'
+	option timeout_seconds '30'
+	option unlimited '1'
+	option currency 'USD'
+	option price_input_uncached '0.28'
+	option price_input_cached '0.03'
+	option price_output '0.42'
+	option price_effective_date '2026-01-01'
+	option allow_live_summaries '0'
+	option cache_ttl_minutes '10'
+	option thinking_mode 'disabled'

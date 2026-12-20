@@ -1,0 +1,83 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-openwrt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: 'go.mod'
+          check-latest: true
+
+      - name: Build OpenWrt .ipk (24.10) & universal .tar.gz (24.10 / 25.12 apk)
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          mkdir -p dist/bin dist/release
+          build_arch() {
+            goarch="$1"; goarm="$2"; owarch="$3"; skip="$4"
+            CGO_ENABLED=0 GOOS=linux GOARCH="$goarch" GOARM="$goarm" go build -trimpath -ldflags='-s -w' -o "dist/bin/netmindd-$owarch" ./cmd/netmindd
+            CGO_ENABLED=0 GOOS=linux GOARCH="$goarch" GOARM="$goarm" go build -trimpath -ldflags='-s -w' -o "dist/bin/netmind-evidence-$owarch" ./cmd/netmind-evidence
+            python3 scripts/build-ipk.py --version "$VER" --arch "$owarch" \
+              --binary "dist/bin/netmindd-$owarch" \
+              --evidence "dist/bin/netmind-evidence-$owarch" \
+              --out dist/release --tarball $skip
+          }
+          build_arch arm64 "" aarch64_generic ""
+          build_arch amd64 "" x86_64 "--skip-luci"
+          build_arch arm "7" arm_cortex-a7 "--skip-luci"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openwrt-packages
+          path: |
+            dist/release/*.ipk
+            dist/release/*.tar.gz
+
+  build-ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Pillow in venv
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --quiet pillow
+      - name: Build unsigned iOS IPA
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          mkdir -p dist/release
+          .venv/bin/python ios/build.py \
+            --llvm "$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/bin" \
+            --sdk "$(xcrun --sdk iphoneos --show-sdk-path)" \
+            --out "dist/release/NetMind-${VER}-unsigned.ipa"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-ipa
+          path: dist/release/*.ipa
+
+  publish:
+    needs: [ build-openwrt, build-ios ]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS
+        working-directory: artifacts
+        run: sha256sum * > SHA256SUMS.txt
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: artifacts/*

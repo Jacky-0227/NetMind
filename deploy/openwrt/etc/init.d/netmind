@@ -1,0 +1,41 @@
+#!/bin/sh /etc/rc.common
+# NetMind standalone daemon (R4S)
+# Starts late in boot order after fstab(11), network(20), uhttpd(50),
+# Start late (97) after core OpenWrt networking, firewall, and optional QoS/proxy services.
+# Fast non-blocking return: never waits on network, NTP, AP, or AI API.
+
+START=99
+STOP=10
+USE_PROCD=1
+
+PROG=/usr/bin/netmindd
+CONF=/etc/config/netmind
+RUN_DIR=/var/run/netmind
+SOCK_PATH=/var/run/netmind/agent.sock
+
+start_service() {
+	[ -x "$PROG" ] || return 0
+
+	# Ensure runtime socket dir is owned by netmind:netmind (0750), never world-accessible.
+	mkdir -p "$RUN_DIR"
+	chown netmind:netmind "$RUN_DIR" 2>/dev/null || true
+	chmod 0750 "$RUN_DIR"
+
+	procd_open_instance netmindd
+	procd_set_param command "$PROG" run --config "$CONF" --socket "$SOCK_PATH"
+	procd_set_param user netmind
+	procd_set_param group netmind
+	procd_set_param env PATH=/usr/sbin:/usr/bin:/sbin:/bin GOMAXPROCS=1 GOMEMLIMIT=64MiB TZ=HKT-8
+	procd_set_param nice 10
+	# Bounded respawn: threshold=3600s, timeout=10s, retry=5
+	procd_set_param respawn 3600 10 5
+	# Allow graceful SIGTERM flush of 5-minute batch buffer
+	procd_set_param term_timeout 10
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}
+
+service_triggers() {
+	procd_add_reload_trigger "netmind"
+}

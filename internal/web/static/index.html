@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="netmind-csrf" content="__CSRF_TOKEN__">
+  <title>NetMind · R4S 独立常驻看板</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main>
+  <header class="top">
+    <div>
+
+      <h1>NetMind</h1>
+    </div>
+    <div class="top-meta">
+      <span id="servedBadge" class="badge b-live">加载中…</span>
+      <span id="clockBadge" class="badge b-local">UTC+8</span>
+    </div>
+  </header>
+
+  <div id="alertBar"></div>
+
+  <nav class="tabs" id="mainTabs" aria-label="主功能导航">
+    <button type="button" data-tab="overview" aria-pressed="true">总览与回放</button>
+    <button type="button" data-tab="history" aria-pressed="false">历史汇总</button>
+    <button type="button" data-tab="incidents" aria-pressed="false">事件与规则</button>
+    <button type="button" data-tab="ask" aria-pressed="false">网络问答</button>
+    <button type="button" data-tab="status" aria-pressed="false">服务与用量</button>
+  </nav>
+
+  <!-- TAB 1: Overview & Replay -->
+  <section id="tab-overview" class="tab-panel">
+    <div class="card">
+      <div class="flex">
+        <div>
+          <h2 id="ovTitle">WAN / eth0</h2>
+          <p id="ovSub" class="sub"></p>
+        </div>
+        <div class="flex">
+          <select id="datasetSelect" aria-label="切换数据源"></select>
+          <div class="legend"><span class="dn">━ 下行</span><span class="up">┄ 上行</span><span class="gap-leg">■ NULL 缺口</span></div>
+        </div>
+      </div>
+      <nav id="ifaceNav" class="subtabs" aria-label="选择接口"></nav>
+      <div id="ovStats" class="stats"></div>
+      <svg id="mainChart" tabindex="0" role="img" aria-label="区间速率图"></svg>
+      <div id="chartReadout" class="readout"></div>
+      <p id="ifaceExplain" class="note"></p>
+    </div>
+
+    <div class="halves">
+      <div class="card">
+        <h2>WAN 上行峰值</h2>
+        <p id="sixAnswer" class="sub"></p>
+        <table>
+          <thead><tr><th>区间 / UTC+8</th><th>下行 kbit/s</th><th>上行 kbit/s</th></tr></thead>
+          <tbody id="sixBody"></tbody>
+        </table>
+      </div>
+      <div class="card">
+        <h2>分钟汇总</h2>
+        <p id="minAnswer" class="sub"></p>
+        <table>
+          <thead><tr><th>分钟 UTC+8</th><th>覆盖率</th><th>下行 kbit/s</th><th>上行 kbit/s</th><th>标记</th></tr></thead>
+          <tbody id="minBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>R4S 负载与 CAKE 队列</h2>
+      <p id="healthSummary" class="sub"></p>
+      <div id="queueSummary" class="queue-box"></div>
+
+    </div>
+  </section>
+
+  <!-- TAB 2: History -->
+  <section id="tab-history" class="tab-panel hidden">
+    <div class="card">
+      <div class="flex">
+        <h2>历史</h2>
+        <div class="flex">
+          <select id="histIface">
+            <option value="eth0">WAN (eth0)</option>
+            <option value="eth1.50">Proxy (eth1.50)</option>
+            <option value="eth1.20">Direct (eth1.20)</option>
+            <option value="eth1.60">Game (eth1.60)</option>
+            <option value="br-lan">LAN (br-lan)</option>
+          </select>
+          <button type="button" id="btnHistMin" aria-pressed="true">分钟（7天）</button>
+          <button type="button" id="btnHistHour" aria-pressed="false">小时（30天）</button>
+        </div>
+      </div>
+      <p id="histNote" class="sub"></p>
+      <table>
+        <thead><tr><th>时刻 UTC+8</th><th>覆盖率</th><th>下行 kbit/s</th><th>上行 kbit/s</th><th>备注</th></tr></thead>
+        <tbody id="histBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- TAB 3: Incidents & Rules -->
+  <section id="tab-incidents" class="tab-panel hidden">
+    <div class="card"><h2>事件</h2><div id="liveIncidents"></div></div>
+    <div id="explainOutput"></div>
+    <div class="card">
+      <h2>规则</h2>
+      <table>
+        <thead><tr><th>规则</th><th>类别</th><th>状态</th></tr></thead>
+        <tbody id="rulesBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- TAB 4: Assistant Q&A -->
+  <section id="tab-ask" class="tab-panel hidden">
+    <div class="card">
+      <h2>问网络</h2>
+      <div class="ask-row">
+        <input id="askInput" type="text" placeholder="输入问题" maxlength="64">
+        <button type="button" id="btnAsk" class="primary">提问</button>
+      </div>
+      <div class="chips" id="quickPrompts"></div>
+    </div>
+    <div id="askOutput"></div>
+  </section>
+
+  <!-- TAB 5: Status & Budget -->
+  <section id="tab-status" class="tab-panel hidden">
+    <div class="halves">
+      <div class="card">
+        <h2>守护进程与存储写保护</h2>
+        <div id="runtimeGrid" class="stats"></div>
+        <p id="storageDetail" class="note"></p>
+        <p id="clockDetail" class="note"></p>
+      </div>
+      <div class="card">
+        <h2>模型用量</h2>
+        <div id="aiGrid" class="stats"></div>
+        <p id="aiPricingNote" class="note"></p>
+      </div>
+    </div>
+    <div class="card">
+      <h2>调用记录</h2>
+      <table>
+        <thead><tr><th>UTC+8 时刻</th><th>入口</th><th>来源</th><th>模型</th><th>状态 / 错误类</th><th>Tokens</th><th>费用</th></tr></thead>
+        <tbody id="usageBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer>NetMind R4S 独立常驻版 · 所有数值以本地统计为准 · 模型输出纯文本渲染 · 1 kbit/s = 1,000 bit/s，1 MiB = 1,048,576 B。</footer>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>

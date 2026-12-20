@@ -1,0 +1,30 @@
+{
+  "luci-app-netmind": {
+    "description": "NetMind 只读监测与本地摘要查询权限",
+    "read": {
+      "ubus": {
+        "luci.netmind": [
+          "devices", "overview",
+          "history",
+          "incidents",
+          "report",
+          "status",
+          "ask_local",
+          "explain_local",
+          "ai_job"
+        ]
+      }
+    }
+  },
+  "luci-app-netmind-ai": {
+    "description": "NetMind 设置、手动探测与云端 AI 解读权限（独立授权，避免误触付费）",
+    "write": {
+      "ubus": {
+        "luci.netmind": [
+          "manage", "trigger_ai_ask",
+          "trigger_ai_explain"
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,18 @@
+#!/bin/sh /etc/rc.common
+START=99
+STOP=09
+USE_PROCD=1
+start_service(){
+    mkdir -p /var/run/netmind-observe
+    chown root:netmind /var/run/netmind-observe
+    chmod 750 /var/run/netmind-observe
+    procd_open_instance
+    procd_set_param command /bin/sh /usr/share/netmind/observe.sh
+    procd_set_param nice 15
+    procd_set_param term_timeout 12
+    procd_set_param respawn 3600 15 5
+    procd_close_instance
+}
+stop_service(){
+    nft delete table netdev netmind_v1 2>/dev/null || :
+}

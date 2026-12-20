@@ -1,0 +1,26 @@
+# Build outputs
+dist/
+*.ipa
+*.ipk
+*.zip
+*.sha256
+/netmindd*
+.venv/
+
+# Local runtime data & secrets (NEVER commit!)
+data/
+secrets/
+*.db
+*.db-wal
+*.db-shm
+*.key
+.env
+netmind-mobile.txt
+
+# OS / IDE clutter
+.DS_Store
+Thumbs.db
+__pycache__/
+*.pyc
+.vscode/
+.idea/

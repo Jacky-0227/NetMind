@@ -1,0 +1,14 @@
+{
+  "device": "device-A",
+  "window_min": 15,
+  "upload_mib": 450,
+  "baseline_median_mib": 20,
+  "valid_history_windows": 12,
+  "coverage": 0.98,
+  "known_backup": false,
+  "confirmed_new_destination": true,
+  "destination_bytes_known": false,
+  "expected_rules": ["D02", "S02"],
+  "expected_notifications": 1,
+  "malware_confirmed": false
+}

@@ -1,0 +1,223 @@
+#!/usr/bin/ucode
+
+'use strict';
+
+import * as socket from 'socket';
+
+const SOCK_PATH = '/var/run/netmind/agent.sock';
+
+function isSafeToken(s) {
+	return type(s) == 'string' && match(s, /^[A-Za-z0-9_.:-]{1,64}$/) != null;
+}
+
+function urlEncode(s) {
+	if (type(s) != 'string') return '';
+	let out = '';
+	for (let i = 0; i < length(s); i++) {
+		let c = substr(s, i, 1);
+		if (match(c, /^[A-Za-z0-9_.-]$/)) {
+			out += c;
+		} else {
+			out += sprintf('%%%02X', ord(c));
+		}
+	}
+	return out;
+}
+
+// Communicate strictly over local Unix domain socket using HTTP/1.0 (Connection: close).
+// Zero shell execution, zero external URLs, zero file/SQL access.
+function callDaemon(method, path, bodyObj) {
+	let sock = socket.create(socket.AF_UNIX, socket.SOCK_STREAM);
+	if (!sock) {
+		return { error: 'socket_create_failed', message: '无法创建本地 Unix socket' };
+	}
+
+	let ok = sock.connect(SOCK_PATH);
+	if (!ok) {
+		sock.close();
+		return { error: 'daemon_unreachable', message: 'netmindd 未运行或 /var/run/netmind/agent.sock 不可访问' };
+	}
+
+	let payload = '';
+	let req = method + ' ' + path + ' HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\n';
+	if (bodyObj != null) {
+		payload = sprintf('%J', bodyObj);
+		req += 'Content-Type: application/json\r\nContent-Length: ' + length(payload) + '\r\n';
+	}
+	req += '\r\n' + payload;
+
+	if (sock.send(req) == null) {
+		sock.close();
+		return { error: 'socket_send_failed', message: '向 netmindd 发送请求失败' };
+	}
+
+	let raw = '';
+	while (true) {
+		let chunk = sock.recv(8192);
+		if (!chunk || length(chunk) == 0) break;
+		raw += chunk;
+		if (length(raw) > 2 * 1024 * 1024) break;
+	}
+	sock.close();
+
+	let sep = index(raw, '\r\n\r\n');
+	if (sep < 0) {
+		return { error: 'bad_daemon_response', message: 'netmindd 响应格式异常' };
+	}
+	let body = substr(raw, sep + 4);
+	try {
+		return json(body);
+	} catch (e) {
+		return { error: 'json_parse_failed', message: '无法解析 netmindd JSON 响应' };
+	}
+}
+
+const methods = {
+    devices: {
+        args: { hours: 24 },
+        call: function(req) {
+            let h = req.args.hours;
+            return callDaemon('GET', '/api/v1/devices?hours=' + ((h > 0 && h <= 168) ? h : 24), null);
+        }
+    },
+    manage: {
+        args: { action: 'string', id: 'string', value: 'string' },
+        call: function(req) {
+            let a = req.args || {};
+            return callDaemon('POST', '/api/v1/manage', {action:a.action || '', id:a.id || '', value:a.value || ''});
+        }
+    },
+	// Read-only methods (ACL: luci-app-netmind read)
+	overview: {
+		args: { source: 'string', kind: 'string' },
+		call: function(req) {
+			let qs = [];
+			if (req.args && isSafeToken(req.args.source))
+				push(qs, 'source=' + urlEncode(req.args.source));
+			if (req.args && isSafeToken(req.args.kind))
+				push(qs, 'kind=' + urlEncode(req.args.kind));
+			let path = '/api/v1/overview' + (length(qs) > 0 ? '?' + join('&', qs) : '');
+			return callDaemon('GET', path, null);
+		}
+	},
+
+	history: {
+		args: { granularity: 'string', ifname: 'string', hours: 24, recent: 0, source: 'string' },
+		call: function(req) {
+			let a = req.args || {};
+			let gran = (a.granularity == 'hour') ? 'hour' : 'minute';
+			let hrs = (type(a.hours) == 'int' && a.hours > 0 && a.hours <= 744) ? a.hours : 24;
+			let qs = ['granularity=' + gran, 'hours=' + hrs];
+			if (isSafeToken(a.ifname)) push(qs, 'ifname=' + urlEncode(a.ifname));
+			if (isSafeToken(a.source)) push(qs, 'source=' + urlEncode(a.source));
+			if (a.recent == 1) push(qs, 'recent=1');
+			return callDaemon('GET', '/api/v1/history?' + join('&', qs), null);
+		}
+	},
+
+	incidents: {
+		args: {},
+		call: function() {
+			return callDaemon('GET', '/api/v1/incidents', null);
+		}
+	},
+
+	report: {
+		args: { period: 'string' },
+		call: function(req) {
+			let p = (req.args && (req.args.period == 'week' || req.args.period == 'month')) ? req.args.period : 'day';
+			return callDaemon('GET', '/api/v1/report?period=' + p, null);
+		}
+	},
+
+	status: {
+		args: {},
+		call: function() {
+			return callDaemon('GET', '/api/v1/status', null);
+		}
+	},
+
+	ask_local: {
+		args: { question: 'string', lang: 'string', source_name: 'string', source_kind: 'string' },
+		call: function(req) {
+			let a = req.args || {};
+			let q = (type(a.question) == 'string') ? substr(a.question, 0, 200) : '';
+			return callDaemon('POST', '/api/v1/assistant/ask', {
+				question: q,
+				lang: isSafeToken(a.lang) ? a.lang : '',
+				source_name: isSafeToken(a.source_name) ? a.source_name : '',
+				source_kind: isSafeToken(a.source_kind) ? a.source_kind : '',
+				use_cloud: false,
+				preview_only: false,
+				async: false
+			});
+		}
+	},
+
+	explain_local: {
+		args: { incident_id: 'string', question: 'string', lang: 'string' },
+		call: function(req) {
+			let id = req.args ? req.args.incident_id : '';
+			if (!isSafeToken(id))
+				return { error: 'invalid_incident_id', message: '无效的事件编号' };
+			let q = (req.args && type(req.args.question) == 'string') ? substr(req.args.question, 0, 200) : '';
+			return callDaemon('POST', '/api/v1/incidents/' + id + '/explain', {
+				question: q,
+				lang: (req.args && isSafeToken(req.args.lang)) ? req.args.lang : '',
+				use_cloud: false,
+				preview_only: false,
+				async: false
+			});
+		}
+	},
+
+	ai_job: {
+		args: { job_id: 'string' },
+		call: function(req) {
+			let id = req.args ? req.args.job_id : '';
+			if (!isSafeToken(id))
+				return { error: 'invalid_job_id', message: '无效的任务编号' };
+			return callDaemon('GET', '/api/v1/assistant/jobs/' + id, null);
+		}
+	},
+
+	// Paid manual AI triggers (SEPARATE write ACL: luci-app-netmind-ai)
+	// Always uses async=true so rpcd returns immediately with job_id!
+	trigger_ai_ask: {
+		args: { question: 'string', lang: 'string', source_name: 'string', source_kind: 'string', previous_job: 'string', incident_id: 'string' },
+		call: function(req) {
+			let a = req.args || {};
+			let q = (type(a.question) == 'string') ? a.question : '';
+			return callDaemon('POST', '/api/v1/assistant/ask', {
+				question: q,
+				lang: isSafeToken(a.lang) ? a.lang : '',
+				previous_job: isSafeToken(a.previous_job) ? a.previous_job : '',
+				incident_id: isSafeToken(a.incident_id) ? a.incident_id : '',
+				source_name: isSafeToken(a.source_name) ? a.source_name : '',
+				source_kind: isSafeToken(a.source_kind) ? a.source_kind : '',
+				use_cloud: true,
+				preview_only: false,
+				async: true
+			});
+		}
+	},
+
+	trigger_ai_explain: {
+		args: { incident_id: 'string', question: 'string', lang: 'string' },
+		call: function(req) {
+			let id = req.args ? req.args.incident_id : '';
+			if (!isSafeToken(id))
+				return { error: 'invalid_incident_id', message: '无效的事件编号' };
+			let q = (req.args && type(req.args.question) == 'string') ? req.args.question : '';
+			return callDaemon('POST', '/api/v1/incidents/' + id + '/explain', {
+				question: q,
+				lang: (req.args && isSafeToken(req.args.lang)) ? req.args.lang : '',
+				use_cloud: true,
+				preview_only: false,
+				async: true
+			});
+		}
+	}
+};
+
+return { 'luci.netmind': methods };

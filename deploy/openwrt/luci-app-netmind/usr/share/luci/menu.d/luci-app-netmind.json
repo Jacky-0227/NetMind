@@ -1,0 +1,13 @@
+{
+  "admin/status/netmind": {
+    "title": "NetMind",
+    "order": 35,
+    "action": {
+      "type": "view",
+      "path": "netmind/dashboard"
+    },
+    "depends": {
+      "acl": [ "luci-app-netmind" ]
+    }
+  }
+}

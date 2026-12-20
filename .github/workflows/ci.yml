@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  test-go-web-scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: 'go.mod'
+          check-latest: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Go vet & unit tests (including A03 privacy gate)
+        run: |
+          go vet ./...
+          go test -race -count=1 ./...
+
+      - name: Python helper tests
+        run: python3 -m unittest discover -s tools
+
+      - name: LuCI JavaScript syntax check
+        run: node --check deploy/openwrt/luci-app-netmind/www/luci-static/resources/view/netmind/dashboard.js
+
+      - name: OpenWrt shell script syntax check
+        run: |
+          sh -n deploy/openwrt/observe.sh
+          sh -n deploy/openwrt/pair-mobile.sh
+          sh -n deploy/openwrt/local-evidence.sh
+          sh -n scripts/install-openwrt.sh
+          sh -n scripts/uninstall-openwrt.sh
+
+      - name: Cross-compile ARM64 & package IPK + tarball dry-run
+        run: |
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags='-s -w' -o dist/netmindd ./cmd/netmindd
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags='-s -w' -o dist/netmind-evidence ./cmd/netmind-evidence
+          python3 scripts/build-ipk.py --version 0.0.0-ci --arch aarch64_generic --binary dist/netmindd --evidence dist/netmind-evidence --out dist --tarball
+
+  build-ios-check:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Pillow in venv
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --quiet pillow
+      - name: Build unsigned iOS IPA (-Wall -Wextra -Werror)
+        run: |
+          .venv/bin/python ios/build.py \
+            --llvm "$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/bin" \
+            --sdk "$(xcrun --sdk iphoneos --show-sdk-path)" \
+            --out dist/NetMind-ci-unsigned.ipa
