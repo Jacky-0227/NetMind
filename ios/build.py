@@ -68,4 +68,5 @@ def build(tmp):
     with zipfile.ZipFile(args.out) as z:
         assert z.testzip() is None
         print('Validated',args.out,args.out.stat().st_size)
+args.out.resolve().parent.mkdir(parents=True,exist_ok=True)
 with tempfile.TemporaryDirectory(dir=args.out.resolve().parent) as folder:build(Path(folder))
