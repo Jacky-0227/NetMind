@@ -47,6 +47,20 @@ func (s *Service) periodSummary(ctx context.Context, req AskRequest, intent stri
 			fields["top_upload_bytes"] = t.Up
 			fields["valid_seconds"] = t.Sec
 			fields["devices"] = len(rows)
+			if c, ok := ctx.Value(conversationKey{}).(conversation); ok && c.vault != nil {
+				fields["top_device"] = c.vault.RegisterDevice(t.Tag, s.deviceLabel(ctx, t.Tag))
+				topList := make([]map[string]any, 0, min(len(rows), 5))
+				for i := 0; i < len(rows) && i < 5; i++ {
+					r := rows[i]
+					topList = append(topList, map[string]any{
+						"id":          c.vault.RegisterDevice(r.Tag, s.deviceLabel(ctx, r.Tag)),
+						"zone":        r.Zone,
+						"upload_mb":   round2(float64(r.Up) / 1e6),
+						"download_mb": round2(float64(r.Down) / 1e6),
+					})
+				}
+				fields["top_devices"] = topList
+			}
 		}
 		limitation += "包含内网访问，不同终端的覆盖时长可能不同。"
 	} else {

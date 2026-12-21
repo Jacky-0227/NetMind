@@ -154,7 +154,7 @@ func Parse(data string, salt string) Snapshot {
 		if line == "" {
 			continue
 		}
-		// Tab-delimited lines preserve spaces & emoji inside OpenClash node names (e.g. "🇭🇰 香港 02").
+		// Tab-delimited lines preserve spaces & emoji inside OpenClash node names (e.g. "SG Edge 01").
 		var f []string
 		if strings.HasPrefix(line, "proxy\t") || strings.HasPrefix(line, "link\t") || strings.HasPrefix(line, "flow\t") {
 			f = strings.Split(line, "\t")

@@ -460,6 +460,9 @@ func (s *Service) ask(ctx context.Context, req AskRequest) (*AssistantResult, er
 	}
 
 	if ds == nil {
+		if (req.UseCloud || req.PreviewOnly) && (req.SourceName == "" || req.SourceName == "r4s-live" || req.SourceName == "openwrt-live") {
+			return s.openQuestion(ctx, req)
+		}
 		localAns := StructuredAnswer{
 			Summary:      "当前数据库尚未导入任何实测流量样本，暂无可分析的 WAN 或网段数据。",
 			EvidenceIDs:  []string{},
@@ -746,7 +749,16 @@ func (s *Service) ExplainIncident(ctx context.Context, req ExplainRequest) (*Ass
 	if !inc.IsSynthetic {
 		ctx = withEnglishReply(ctx, wantEnglish(req.Language, qTrim))
 		ctx = s.withConversation(ctx, qTrim, req.previous)
+		var incTargets []map[string]any
+		ctx, incTargets = s.registerIncidentAliases(ctx, *inc, evDetails)
+		if len(incTargets) > 0 && len(sanitizedFacts) > 0 {
+			sanitizedFacts[0].Fields["incident_targets"] = incTargets
+		}
+		prompt += " 若输入中包含 [[DEV_1]]、[[NODE_1]]、[[GRP_1]]、[[DST_1]] 等双中括号代号，请在回答中直接原样引用，路由器会自动在本地还原为真实名称。"
 		if isDeviceTag(inc.SubjectAlias) && len(sanitizedFacts) > 0 {
+			if c, ok := ctx.Value(conversationKey{}).(conversation); ok && c.vault != nil {
+				sanitizedFacts[0].Fields["incident_device"] = c.vault.RegisterDevice(inc.SubjectAlias, s.deviceLabel(ctx, inc.SubjectAlias))
+			}
 			zone := ""
 			if s.DeviceLabels != nil {
 				_, zone, _ = strings.Cut(s.DeviceLabels(ctx)[inc.SubjectAlias], " · ")
@@ -893,7 +905,7 @@ type execParams struct {
 func (s *Service) executeWithPolicy(ctx context.Context, p execParams) (*AssistantResult, error) {
 	s.enrichQuestion(ctx, &p)
 	if isEnglishReply(ctx) && !strings.Contains(p.systemPrompt, "Respond strictly in") {
-		p.systemPrompt += " IMPORTANT: Respond strictly in clear, natural, concise English for all JSON text values (summary, alternatives, next_check, limitations). Keep the exact JSON schema."
+		p.systemPrompt += " IMPORTANT: Respond strictly in clear, natural, concise English for all JSON text values (summary, alternatives, next_check, limitations). Preserve double-bracket placeholders like [[DEV_1]], [[NODE_1]], [[GRP_1]], [[DST_1]] verbatim so the router can restore real local names. Keep the exact JSON schema."
 		if len(p.payload.Facts) > 0 && p.payload.Facts[0].Fields != nil {
 			p.payload.Facts[0].Fields["response_lang"] = "en"
 		}
@@ -968,7 +980,7 @@ func (s *Service) executeWithPolicy(ctx context.Context, p execParams) (*Assista
 		if cachedJSON, ok := s.st.GetAICache(ctx, cacheKey, now.Unix()); ok {
 			var cachedAns StructuredAnswer
 			if json.Unmarshal([]byte(cachedJSON), &cachedAns) == nil {
-				res.Answer = cachedAns
+				res.Answer = s.restoreAnswer(ctx, cachedAns)
 				res.AnalysisMode = "cloud"
 				res.AnalysisLabel = "云端分析"
 				res.Cached = true
@@ -1091,7 +1103,7 @@ func (s *Service) executeWithPolicy(ctx context.Context, p execParams) (*Assista
 	}
 
 	res.Model = provResp.Model
-	res.Answer = parsedAns
+	res.Answer = s.restoreAnswer(ctx, parsedAns)
 	res.AnalysisMode = "cloud"
 	res.AnalysisLabel = "云端分析"
 	if provResp.Usage.HasUsage {

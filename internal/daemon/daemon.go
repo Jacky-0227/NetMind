@@ -545,7 +545,7 @@ func (d *Daemon) RuntimeStatus(ctx context.Context) RuntimeStatus {
 	}
 
 	return RuntimeStatus{
-		Version:        "1.0.0",
+		Version:        "1.1.0",
 		GOOS:           runtime.GOOS,
 		GOARCH:         runtime.GOARCH,
 		UptimeSeconds:  int64(time.Since(d.startedAt).Seconds()),

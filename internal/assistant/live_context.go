@@ -89,6 +89,70 @@ type LiveContext struct {
 	UnreviewedAlerts    int
 	AlertsByRule24h     map[string]int
 	TopDeviceAlertRules []string // fixed security/anomaly rule IDs only (D02/D03/S01/S02)
+
+	// LOCAL-ONLY raw snapshot slices for reversible aliasing (aliasVault).
+	// MUST NEVER be marshaled directly into outbound SanitizedPayload!
+	Devices         []LiveDeviceSnapshot
+	Proxies         []LiveProxySnapshot
+	RecentIncidents []LiveIncidentBrief
+	ThreatReady     bool
+	ThreatSources   int
+	ThreatTotalIOCs int
+}
+
+type LiveDeviceSnapshot struct {
+	Tag          string
+	Name         string
+	Zone         string
+	State        string
+	UpBytesNow   int64
+	DownBytesNow int64
+	SecNow       int64
+	Up24hBytes   int64
+	Down24hBytes int64
+	Links        int64
+	TopNode      string
+	Nodes        map[string]int
+	TopServices  []string
+	TopTargets   []LiveTargetBrief
+}
+
+type LiveTargetBrief struct {
+	IP      string
+	Port    int
+	Proto   string
+	Host    string
+	Vendor  string
+	Route   string
+	TxBytes int64
+	RxBytes int64
+	Hits    int64
+	Threat  int
+}
+
+type LiveProxySnapshot struct {
+	Group string
+	Type  string
+	Now   string
+	Delay int
+}
+
+type LiveIncidentBrief struct {
+	ID         string
+	RuleID     string
+	Title      string
+	Severity   string
+	Status     string
+	UserLabel  string
+	DeviceTag  string
+	DeviceName string
+	TimeHM     string
+	Summary    string
+	TargetIP   string
+	TargetPort int
+	TargetHost string
+	Proto      string
+	Route      string
 }
 
 func formatDurationCN(sec int64) string {

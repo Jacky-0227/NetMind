@@ -34,7 +34,25 @@ func usableMobileSummary(text string) bool {
 	return !containsAny(s, "确认为木马", "已中毒", "已感染", "已入侵", "绝对安全", "确定感染", "已排除木马")
 }
 
+func polishCloudSummary(text string) (string, bool) {
+	s := strings.TrimSpace(text)
+	if s == "" || strings.ContainsAny(s, "{}") {
+		return "", false
+	}
+	check := strings.NewReplacer("是否已感染", "是否感染", "无法确认已感染", "无法确认感染", "不能断言已感染", "不能断言感染", "没有证据表明已感染", "缺乏感染证据").Replace(s)
+	if containsAny(check, "确认为木马", "已中毒", "已感染", "已入侵", "绝对安全", "确定感染", "已排除木马") {
+		return "", false
+	}
+	s = strings.NewReplacer(" MiB", " MB", " GiB", " GB", " KiB", " KB", "MiB", " MB", "GiB", " GB", "kbit/s", "kbps").Replace(s)
+	return s, true
+}
+
 func mobileSummary(r *AssistantResult) string {
+	if r.AnalysisMode == "cloud" && r.SanitizedPreview.Query != "" {
+		if polished, ok := polishCloudSummary(r.Answer.Summary); ok {
+			return polished
+		}
+	}
 	facts := r.SanitizedPreview.Facts
 	if len(facts) == 0 {
 		if usableMobileSummary(r.Answer.Summary) {

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"netmind/internal/assistant"
+	"netmind/internal/threat"
 )
 
 func (d *Daemon) uploadCapacityMbps() float64 {
@@ -300,10 +301,124 @@ func (d *Daemon) LiveAssistantContext(ctx context.Context) assistant.LiveContext
 		lc.GlobalMedianMS = float64(glMS[(len(glMS)-1)/2]+glMS[len(glMS)/2]) / 2.0
 	}
 
+	// Populate rich local-only device, OpenClash proxy, threat intel, and recent incident snapshots
+	// for reversible aliasing in the AI assistant (zero flash/SD writes).
+	if d.intel != nil {
+		ts := d.intel.Status()
+		lc.ThreatReady = ts.Ready
+		lc.ThreatSources = ts.SourceCount
+		lc.ThreatTotalIOCs = ts.TotalCount
+	}
+	for _, p := range snap.Proxies {
+		lc.Proxies = append(lc.Proxies, assistant.LiveProxySnapshot{
+			Group: p.Group,
+			Type:  p.Type,
+			Now:   p.Now,
+			Delay: p.Delay,
+		})
+	}
+	usage24h := map[string][2]int64{}
+	if st != nil {
+		if rows, uerr := st.DeviceUsageBetween(ctx, now-86400, now); uerr == nil {
+			for _, r := range rows {
+				usage24h[r.Tag] = [2]int64{r.Up, r.Down}
+			}
+		}
+	}
+	labels := d.DeviceLabels(ctx)
+	for _, dev := range snap.Devices {
+		if !dev.Known {
+			continue
+		}
+		name := dev.Name
+		if l := labels[dev.ID]; l != "" {
+			name = l
+		}
+		topNode := ""
+		topNodeCnt := 0
+		nodesCopy := map[string]int{}
+		for nk, cnt := range dev.Nodes {
+			nodesCopy[nk] = cnt
+			if cnt > topNodeCnt {
+				topNodeCnt = cnt
+				topNode = nk
+			}
+		}
+		svcSet := map[string]bool{}
+		tgts := make([]assistant.LiveTargetBrief, 0, len(dev.Targets))
+		for _, t := range dev.Targets {
+			vendor := threat.ClassifyHost(t.Host)
+			if vendor == "" && (t.DstPort == 500 || t.DstPort == 4500) && t.Proto == "UDP" {
+				vendor = "IPsec/VoWiFi"
+			}
+			if vendor != "" {
+				svcSet[vendor] = true
+			}
+			hits := 0
+			if d.intel != nil && t.DstIP != "" {
+				hits = len(d.intel.Lookup(t.DstIP))
+			}
+			tgts = append(tgts, assistant.LiveTargetBrief{
+				IP:      t.DstIP,
+				Port:    t.DstPort,
+				Proto:   t.Proto,
+				Host:    t.Host,
+				Vendor:  vendor,
+				Route:   t.Route,
+				TxBytes: t.TxBytes,
+				RxBytes: t.RxBytes,
+				Hits:    t.Hits,
+				Threat:  hits,
+			})
+		}
+		sort.Slice(tgts, func(i, j int) bool {
+			bi := tgts[i].TxBytes + tgts[i].RxBytes + tgts[i].Hits*1024
+			bj := tgts[j].TxBytes + tgts[j].RxBytes + tgts[j].Hits*1024
+			return bi > bj
+		})
+		if len(tgts) > 5 {
+			tgts = tgts[:5]
+		}
+		svcs := make([]string, 0, len(svcSet))
+		for s := range svcSet {
+			svcs = append(svcs, s)
+		}
+		sort.Strings(svcs)
+		if len(svcs) > 5 {
+			svcs = svcs[:5]
+		}
+		u24 := usage24h[dev.ID]
+		lc.Devices = append(lc.Devices, assistant.LiveDeviceSnapshot{
+			Tag:          dev.ID,
+			Name:         name,
+			Zone:         dev.Zone,
+			State:        dev.State,
+			UpBytesNow:   dev.Up,
+			DownBytesNow: dev.Down,
+			SecNow:       dev.Sec,
+			Up24hBytes:   u24[0],
+			Down24hBytes: u24[1],
+			Links:        dev.Links,
+			TopNode:      topNode,
+			Nodes:        nodesCopy,
+			TopServices:  svcs,
+			TopTargets:   tgts,
+		})
+	}
+	sort.Slice(lc.Devices, func(i, j int) bool {
+		ai := lc.Devices[i].UpBytesNow + lc.Devices[i].DownBytesNow + (lc.Devices[i].Up24hBytes+lc.Devices[i].Down24hBytes)/100 + lc.Devices[i].Links*4096
+		aj := lc.Devices[j].UpBytesNow + lc.Devices[j].DownBytesNow + (lc.Devices[j].Up24hBytes+lc.Devices[j].Down24hBytes)/100 + lc.Devices[j].Links*4096
+		return ai > aj
+	})
+
 	// Live incidents & 24h security alerts (distinguish real security/anomaly alerts from D01/H01 info notices)
 	liveIncs, _, err := d.ListIncidents(ctx)
 	if err == nil {
 		topRules := map[string]bool{}
+		loc := d.cfg.Location
+		if loc == nil {
+			loc = time.UTC
+		}
 		for _, inc := range liveIncs {
 			if inc.UserLabel != "正常" {
 				lc.UnreviewedAlerts++
@@ -319,6 +434,47 @@ func (d *Daemon) LiveAssistantContext(ctx context.Context) assistant.LiveContext
 					if lc.TopDeviceTag != "" && inc.SubjectAlias == lc.TopDeviceTag {
 						topRules[inc.RuleID] = true
 					}
+				}
+				if len(lc.RecentIncidents) < 10 {
+					var targetIP, targetHost, proto, route string
+					var targetPort int
+					var evList []struct {
+						Fields map[string]any `json:"fields"`
+					}
+					if json.Unmarshal([]byte(inc.EvidenceJSON), &evList) == nil {
+						for _, ev := range evList {
+							if ip, _ := ev.Fields["dst_ip"].(string); ip != "" && targetIP == "" {
+								targetIP = ip
+								if p, ok := ev.Fields["dst_port"].(float64); ok {
+									targetPort = int(p)
+								}
+								targetHost, _ = ev.Fields["host"].(string)
+								proto, _ = ev.Fields["proto"].(string)
+								route, _ = ev.Fields["route"].(string)
+							}
+						}
+					}
+					devName := labels[inc.SubjectAlias]
+					if devName == "" && strings.Contains(inc.SubjectAlias, "HTTPS") {
+						devName = inc.SubjectAlias
+					}
+					lc.RecentIncidents = append(lc.RecentIncidents, assistant.LiveIncidentBrief{
+						ID:         inc.ID,
+						RuleID:     inc.RuleID,
+						Title:      inc.Title,
+						Severity:   inc.Severity,
+						Status:     inc.Status,
+						UserLabel:  inc.UserLabel,
+						DeviceTag:  inc.SubjectAlias,
+						DeviceName: devName,
+						TimeHM:     time.Unix(inc.EndUTCS, 0).In(loc).Format("01-02 15:04"),
+						Summary:    inc.SummaryLocal,
+						TargetIP:   targetIP,
+						TargetPort: targetPort,
+						TargetHost: targetHost,
+						Proto:      proto,
+						Route:      route,
+					})
 				}
 			}
 		}

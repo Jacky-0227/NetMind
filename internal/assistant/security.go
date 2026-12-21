@@ -91,15 +91,15 @@ func (s *Service) securityCheck(ctx context.Context, req AskRequest, intent stri
 	prompt := systemPromptAsk + " 只依据告警数量判断，不得宣称已中毒或已排除木马。没有告警不代表已扫描设备。新设备接入本身不等于入侵。next_check 给一句具体建议。"
 	res, e := s.executeWithPolicy(ctx, execParams{endpoint: "/api/v1/assistant/ask", intent: intent, payload: payload, systemPrompt: prompt, localAns: a, forbidMalwareClaim: true, toolCallsUsed: 2, useCloud: req.UseCloud, previewOnly: req.PreviewOnly, evidenceDetails: []rules.EvidenceItem{{ID: "E1", Kind: intent, Summary: summary, Fields: facts}}})
 	if res != nil {
-		// Use cloud explanation when it is safe and relevant to security counts;
-		// otherwise fall back to the authoritative local verdict.
-		cloudOK := res.AnalysisMode == "cloud" &&
-			usableMobileSummary(res.Answer.Summary) &&
-			containsAny(res.Answer.Summary, "告警", "可疑", "木马", "异常", "风险", "新设备", "入侵", "安全", "正常", "设备")
+		// Use cloud explanation when it is safe and relevant to the security question;
+		// only fall back to the local summary if cloud output is unsafe or completely off-topic.
+		polished, safe := polishCloudSummary(res.Answer.Summary)
+		cloudOK := res.AnalysisMode == "cloud" && safe &&
+			containsAny(polished, "告警", "可疑", "木马", "异常", "风险", "新设备", "入侵", "安全", "正常", "设备", "连接", "威胁", "代理", "节点")
 		if cloudOK {
-			txt := res.Answer.Summary
-			if intent == "security_check" && (linked+uploads+listed+burst) == 0 && !containsAny(txt, "不能排除", "无法排除", "不代表") {
-				txt += "仅凭路由器记录不能排除木马。"
+			txt := polished
+			if intent == "security_check" && (linked+uploads+listed+burst) == 0 && !containsAny(txt, "不能排除", "无法排除", "不代表", "局限", "边界") {
+				txt += " 仅凭路由器记录不能排除木马。"
 			}
 			res.Answer.Summary = txt
 			res.MobileSummary = txt

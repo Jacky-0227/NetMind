@@ -916,3 +916,104 @@ func TestConcurrentQuestionsHavePollableIDs(t *testing.T) {
 		}
 	}
 }
+
+func TestReversibleAliasVaultAndFullContextQA(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(":memory:", store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	var capturedBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		capturedBody = string(b)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"model":"deepseek-chat","choices":[{"finish_reason":"stop","message":{"content":"{\"summary\":\"[[DEV_1]] 当前走 [[NODE_1]]（延迟 148 ms），而 [[DEV_2]] 近期大量上传并连接 [[DST_1]] 导致拥堵，建议切到 [[NODE_2]]（34 ms）。\",\"evidence_ids\":[\"E1\"],\"alternatives\":[\"检查 [[DEV_2]] 的后台同步\"],\"next_check\":\"把 [[GRP_1]] 切换到 [[NODE_2]] 并核查 [[DEV_2]]\",\"limitations\":\"仅基于当前实测快照\"}"}}],"usage":{"prompt_tokens":320,"completion_tokens":95,"total_tokens":415}}`))
+	}))
+	defer srv.Close()
+
+	cfg := testConfig(":memory:")
+	cfg.AI.AllowLiveSummaries = true
+	cfg.AI.CacheTTLMinutes = 10
+	prov := assistant.NewDeepSeekProviderWithEndpoint(srv.URL, func() (string, error) { return "sk-unit-test-only", nil }, 5*time.Second)
+	svc := assistant.NewService(cfg, st, prov)
+	svc.DeviceLabels = func(context.Context) map[string]string {
+		return map[string]string{
+			"aaaa1111bbbb": "Android-Phone · Proxy",
+			"cccc2222dddd": "iPhone-Pro · Proxy",
+		}
+	}
+	svc.LiveSnapshot = func(context.Context) assistant.LiveContext {
+		return assistant.LiveContext{
+			HasLive:        true,
+			SnapshotFresh:  true,
+			CoreOK:         true,
+			ServicesOK:     true,
+			OnlineDevices:  2,
+			ZoneCounts:     map[string]int{"Proxy": 2},
+			HasWAN:         true,
+			DownNowKbps:    12000,
+			UpNowKbps:      48000,
+			UploadCapMbps:  58,
+			UploadUtilPct:  82.8,
+			HasProbes:      true,
+			CNLatestMS:     98,
+			GlobalLatestMS: 148,
+			Proxies: []assistant.LiveProxySnapshot{
+				{Group: "Proxy-Group", Type: "Selector", Now: "US-Edge-01", Delay: 148},
+				{Group: "HK-Backup", Type: "Selector", Now: "HK-Node-02", Delay: 34},
+			},
+			Devices: []assistant.LiveDeviceSnapshot{
+				{
+					Tag: "aaaa1111bbbb", Name: "Android-Phone · Proxy", Zone: "Proxy", State: "无线关联",
+					Up24hBytes: 40_000_000, Down24hBytes: 1_200_000_000, Links: 10,
+					TopNode: "US-Edge-01", Nodes: map[string]int{"US-Edge-01": 8, "DIRECT": 2},
+				},
+				{
+					Tag: "cccc2222dddd", Name: "iPhone-Pro · Proxy", Zone: "Proxy", State: "无线关联",
+					UpBytesNow: 180_000_000, Up24hBytes: 900_000_000, Down24hBytes: 500_000_000, Links: 22,
+					TopNode: "US-Edge-01", Nodes: map[string]int{"US-Edge-01": 18},
+					TopTargets: []assistant.LiveTargetBrief{
+						{IP: "198.51.100.42", Port: 8443, Proto: "TCP", Host: "upload.example.net", Route: "PROXY", TxBytes: 180_000_000, Hits: 14},
+					},
+				},
+			},
+		}
+	}
+
+	res, err := svc.Ask(ctx, assistant.AskRequest{
+		Question: "Android-Phone 挂着 US-Edge-01 为什么这么卡，是不是 iPhone-Pro 在传 198.51.100.42？",
+		UseCloud: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.AnalysisMode != "cloud" {
+		t.Fatalf("expected cloud mode, got %s (%s)", res.AnalysisMode, res.FallbackReason)
+	}
+	for _, secret := range []string{"Android-Phone", "iPhone-Pro", "US-Edge-01", "HK-Node-02", "Proxy-Group", "198.51.100.42", "upload.example.net", "aaaa1111bbbb", "cccc2222dddd"} {
+		if strings.Contains(capturedBody, secret) {
+			t.Fatalf("PRIVACY LEAK in outbound body: %q found in %s", secret, capturedBody)
+		}
+	}
+	if !strings.Contains(capturedBody, "[[DEV_1]]") || !strings.Contains(capturedBody, "[[NODE_1]]") || !strings.Contains(capturedBody, "[[DST_1]]") {
+		t.Fatalf("expected reversible placeholders in outbound body, got %s", capturedBody)
+	}
+	for _, want := range []string{"Android-Phone", "iPhone-Pro", "US-Edge-01", "HK-Node-02", "198.51.100.42:8443"} {
+		if !strings.Contains(res.MobileSummary, want) {
+			t.Fatalf("expected restored real name %q in MobileSummary, got %q", want, res.MobileSummary)
+		}
+	}
+	if !strings.Contains(res.Answer.NextCheck, "Proxy-Group") || !strings.Contains(res.Answer.NextCheck, "HK-Node-02") {
+		t.Fatalf("expected restored names in NextCheck, got %q", res.Answer.NextCheck)
+	}
+	res2, err := svc.Ask(ctx, assistant.AskRequest{
+		Question: "Android-Phone 挂着 US-Edge-01 为什么这么卡，是不是 iPhone-Pro 在传 198.51.100.42？",
+		UseCloud: true,
+	})
+	if err != nil || !res2.Cached || !strings.Contains(res2.MobileSummary, "Android-Phone") || !strings.Contains(res2.MobileSummary, "US-Edge-01") {
+		t.Fatalf("cached restore failed: err=%v cached=%v summary=%q", err, res2.Cached, res2.MobileSummary)
+	}
+}
